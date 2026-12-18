@@ -1,0 +1,172 @@
+<!doctype html>
+<html lang="fr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,maximum-scale=1,user-scalable=no">
+<meta name="theme-color" content="#0b0c0e">
+<meta name="mobile-web-app-capable" content="yes">
+<link rel="manifest" href="manifest.webmanifest">
+<link rel="icon" href="icons/icon-192.png">
+<link rel="apple-touch-icon" href="icons/icon-192.png">
+<title>Nota — Audio en partition</title>
+<meta name="claude:search" content="Application mobile sombre et argentée qui transforme un fichier audio ou un enregistrement vocal en partition complète pour l instrument choisi. Elle affiche la partition, un tuto piano animé avec des notes qui tombent sur un clavier, et des réglages de détection, tempo et tonalité. Équivalent d un transcripteur audio vers MIDI ou MusicXML façon Synthesia.">
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute">
+  <defs>
+    <linearGradient id="silver" x1="0" y1="0" x2="1" y2="1"><stop offset="0" stop-color="#ffffff"/><stop offset=".45" stop-color="#a9b0ba"/><stop offset=".7" stop-color="#eef1f4"/><stop offset="1" stop-color="#8d95a0"/></linearGradient>
+  </defs>
+  <symbol id="i-logo" viewBox="0 0 48 48"><circle cx="24" cy="24" r="22" fill="none" stroke="url(#silver)" stroke-width="2.5"/><path d="M20 33.5a4.5 3.6 -20 1 1-1.2-3.9V13l13-3v17.5a4.5 3.6 -20 1 1-2.6-3.6V15.2l-7.8 1.8v16.5z" fill="url(#silver)"/></symbol>
+  <symbol id="i-upload" viewBox="0 0 24 24"><path d="M12 15V4m0 0L7.5 8.5M12 4l4.5 4.5M5 15v3.5A1.5 1.5 0 0 0 6.5 20h11a1.5 1.5 0 0 0 1.5-1.5V15" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-mic" viewBox="0 0 24 24"><rect x="9" y="3" width="6" height="11" rx="3" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M5.5 11a6.5 6.5 0 0 0 13 0M12 17.5V21" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+  <symbol id="i-play" viewBox="0 0 24 24"><path d="M8 5.5v13l11-6.5z" fill="currentColor"/></symbol>
+  <symbol id="i-pause" viewBox="0 0 24 24"><rect x="7" y="5" width="3.6" height="14" rx="1" fill="currentColor"/><rect x="13.4" y="5" width="3.6" height="14" rx="1" fill="currentColor"/></symbol>
+  <symbol id="i-back" viewBox="0 0 24 24"><path d="M15 5l-7 7 7 7" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-share" viewBox="0 0 24 24"><path d="M12 3v12M12 3l-4 4M12 3l4 4M6 11H5a1 1 0 0 0-1 1v7a1 1 0 0 0 1 1h14a1 1 0 0 0 1-1v-7a1 1 0 0 0-1-1h-1" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-trash" viewBox="0 0 24 24"><path d="M5 7h14M10 7V5h4v2M7 7l1 12h8l1-12" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></symbol>
+  <symbol id="i-restart" viewBox="0 0 24 24"><path d="M6 5v14M19 5.5v13L9 12z" fill="currentColor" stroke="currentColor" stroke-width="1.5" stroke-linejoin="round"/></symbol>
+  <symbol id="i-full" viewBox="0 0 24 24"><path d="M4 9V4h5M20 9V4h-5M4 15v5h5M20 15v5h-5" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></symbol>
+</svg>
+
+<div id="app">
+  <!-- ACCUEIL -->
+  <section id="v-home" class="view on">
+    <header class="top">
+      <div class="brand"><svg class="logo"><use href="#i-logo"/></svg><span class="word">NOTA</span></div>
+      <span class="pill">Audio → Partition</span>
+    </header>
+    <p class="lead">Transforme n'importe quel son en <b>partition complète</b> et en <b>tuto piano animé</b>. Reconnaissance polyphonique par réseau neuronal, 100&nbsp;% sur ton téléphone.</p>
+    <div class="actions">
+      <label class="card big" for="file">
+        <span class="ic"><svg><use href="#i-upload"/></svg></span>
+        <span><b>Importer un audio</b><small>MP3, WAV, M4A, OGG, FLAC, vidéo…</small></span>
+        <input type="file" id="file" accept="audio/*,video/*,.mp3,.wav,.m4a,.ogg,.flac,.aac,.opus,.webm,.mp4" hidden>
+      </label>
+      <button class="card big" data-go="record">
+        <span class="ic rec"><svg><use href="#i-mic"/></svg></span>
+        <span><b>Enregistrer en direct</b><small>Voix, sifflement, instrument…</small></span>
+      </button>
+    </div>
+    <div class="sect"><h3>Mes partitions</h3><span id="pcount" class="muted"></span></div>
+    <div id="projects" class="plist"></div>
+  </section>
+
+  <!-- ENREGISTREMENT -->
+  <section id="v-record" class="view">
+    <header class="pbar"><button class="icon" data-go="home"><svg><use href="#i-back"/></svg></button><h2>Enregistrement</h2><span></span></header>
+    <div class="recbox">
+      <div id="rTimer" class="timer">0:00</div>
+      <div id="rNote" class="livenote"><span>—</span><small>Joue ou chante une note</small></div>
+      <canvas id="rWave" class="wave"></canvas>
+      <div class="recrow">
+        <label class="tog"><input type="checkbox" id="mOn"><span>Métronome</span></label>
+        <div class="stepper"><button data-bpm="-5">−</button><input id="mBpm" type="number" min="40" max="220" value="90"><button data-bpm="5">+</button><small>BPM</small></div>
+      </div>
+      <button id="rBtn" class="recbtn" aria-label="Enregistrer"><span></span></button>
+      <p id="rHint" class="muted center">Appuie pour enregistrer. Place le téléphone près de la source, sans bruit de fond.</p>
+      <div id="rDone" class="rdone hidden">
+        <audio id="rAudio" controls></audio>
+        <div class="row2"><button id="rRetry" class="btn ghost">Recommencer</button><button id="rGo" class="btn primary">Transcrire en partition</button></div>
+      </div>
+    </div>
+  </section>
+
+  <!-- PROJET -->
+  <section id="v-project" class="view">
+    <header class="pbar">
+      <button class="icon" data-go="home"><svg><use href="#i-back"/></svg></button>
+      <input id="pName" class="ptitle" spellcheck="false">
+      <button class="icon" id="bExport" aria-label="Exporter"><svg><use href="#i-share"/></svg></button>
+    </header>
+    <div class="instbar">
+      <select id="instSel"></select>
+      <div class="chips"><span id="cKey"></span><span id="cBpm"></span><span id="cNotes"></span></div>
+    </div>
+    <nav class="tabs"><button data-tab="score" class="on">Partition</button><button data-tab="piano">Piano tuto</button><button data-tab="analyse">Réglages</button></nav>
+    <div class="panes">
+      <div id="t-score" class="pane on">
+        <div class="stools">
+          <button data-zoom="-1">−</button><span id="zv">80%</span><button data-zoom="1">+</button>
+          <span class="sep"></span>
+          <label class="tog sm"><input type="checkbox" id="paper"><span>Papier clair</span></label>
+          <label class="tog sm"><input type="checkbox" id="follow" checked><span>Suivre</span></label>
+        </div>
+        <div id="osmdWrap"><div id="osmd"></div></div>
+      </div>
+      <div id="t-piano" class="pane">
+        <canvas id="fall"></canvas>
+        <div class="ptools">
+          <button id="hL" class="on">Main G</button><button id="hR" class="on">Main D</button>
+          <button id="lbl" class="on">Noms</button><button id="k88">88 touches</button>
+          <button data-win="1" aria-label="Ralentir la chute">⇣</button><button data-win="-1" aria-label="Accélérer la chute">⇡</button>
+          <button id="fs" aria-label="Plein écran"><svg><use href="#i-full"/></svg></button>
+        </div>
+      </div>
+      <div id="t-analyse" class="pane scroll">
+        <div class="group">
+          <h4>Détection</h4>
+          <div class="field"><label>Mode</label><div class="seg" id="sMode"><button data-v="auto">Auto</button><button data-v="poly">Accords</button><button data-v="mono">Mélodie</button></div></div>
+          <div class="field"><label>Seuil d'attaque <em id="vOn"></em></label><input type="range" id="sOn" min="0.1" max="0.9" step="0.01"><small>Plus bas = plus de notes détectées</small></div>
+          <div class="field"><label>Seuil de tenue <em id="vFr"></em></label><input type="range" id="sFr" min="0.1" max="0.8" step="0.01"><small>Plus bas = notes plus longues</small></div>
+          <div class="field"><label>Durée minimale <em id="vMin"></em></label><input type="range" id="sMin" min="20" max="300" step="5"></div>
+          <div class="field"><label>Note la plus grave <em id="vLo"></em></label><input type="range" id="sLo" min="21" max="108" step="1"></div>
+          <div class="field"><label>Note la plus aiguë <em id="vHi"></em></label><input type="range" id="sHi" min="21" max="108" step="1"></div>
+          <label class="tog"><input type="checkbox" id="sMel"><span>Récupérer les notes tenues faibles</span></label>
+        </div>
+        <div class="group">
+          <h4>Rythme</h4>
+          <div class="field"><label>Tempo (noire)</label><div class="stepper wide"><button data-tb="half">÷2</button><button data-tb="-1">−</button><input type="number" id="sBpm" min="30" max="260" step="0.5"><button data-tb="1">+</button><button data-tb="double">×2</button><button id="bAuto" class="auto">Auto</button></div></div>
+          <div class="field"><label>Mesure</label><select id="sTs"><option>4/4</option><option>3/4</option><option>2/4</option><option>2/2</option><option>6/8</option><option>9/8</option><option>12/8</option><option>5/4</option></select></div>
+          <div class="field"><label>Précision rythmique</label><select id="sGrid"><option value="1">Noires</option><option value="2">Croches</option><option value="3">Triolets de croches</option><option value="4">Doubles-croches</option><option value="8">Triples-croches</option></select></div>
+          <div class="field"><label>Décalage de la 1re mesure <em id="vShift"></em></label><input type="range" id="sShift" min="-4" max="4" step="0.25"></div>
+        </div>
+        <div class="group">
+          <h4>Hauteur & écriture</h4>
+          <div class="field"><label>Tonalité</label><select id="sKey"></select></div>
+          <div class="field"><label>Transposition <em id="vTr"></em></label><input type="range" id="sTr" min="-12" max="12" step="1"></div>
+          <label class="tog"><input type="checkbox" id="sFold"><span>Ramener dans la tessiture de l'instrument</span></label>
+          <div class="field"><label>Séparation main gauche / droite <em id="vSplit"></em></label><input type="range" id="sSplit" min="40" max="76" step="1"></div>
+          <label class="tog"><input type="checkbox" id="sQplay"><span>Lecture et tuto sur le rythme corrigé</span></label>
+        </div>
+        <div class="group">
+          <h4>Mixage</h4>
+          <div class="field"><label>Volume synthé</label><input type="range" id="vSyn" min="0" max="1.5" step="0.05" value="1"></div>
+          <div class="field"><label>Volume audio original</label><input type="range" id="vOrig" min="0" max="1.5" step="0.05" value="0.9"></div>
+          <button id="bReset" class="btn ghost full">Réglages par défaut</button>
+        </div>
+      </div>
+    </div>
+    <footer class="transport">
+      <button id="bStart" class="icon sm" aria-label="Début"><svg><use href="#i-restart"/></svg></button>
+      <button id="bPlay" class="playbtn" aria-label="Lecture"><svg><use href="#i-play"/></svg></button>
+      <div class="seekwrap"><input type="range" id="seek" min="0" max="1000" value="0"><div class="times"><span id="tCur">0:00</span><span id="tTot">0:00</span></div></div>
+      <select id="speed" aria-label="Vitesse"><option value="0.25">×0.25</option><option value="0.5">×0.5</option><option value="0.75">×0.75</option><option value="1" selected>×1</option><option value="1.25">×1.25</option><option value="1.5">×1.5</option></select>
+      <select id="srcSel" aria-label="Source"><option value="synth">Synthé</option><option value="orig">Original</option><option value="both">Les deux</option></select>
+    </footer>
+  </section>
+</div>
+
+<div id="overlay" class="overlay hidden">
+  <div class="obox">
+    <svg class="ring" viewBox="0 0 100 100"><circle cx="50" cy="50" r="44" class="bg"/><circle cx="50" cy="50" r="44" id="oArc" class="fg"/></svg>
+    <div id="oPct" class="opct">0%</div>
+    <div id="oStep" class="ostep">Préparation…</div>
+    <small id="oSub" class="muted"></small>
+  </div>
+</div>
+
+<div id="sheet" class="sheet hidden">
+  <div class="sbox">
+    <div class="grab"></div>
+    <h3>Exporter</h3>
+    <button data-ex="pdf" class="srow"><b>PDF</b><small>Partition imprimable A4</small></button>
+    <button data-ex="xml" class="srow"><b>MusicXML</b><small>MuseScore, Sibelius, Finale, Dorico…</small></button>
+    <button data-ex="mid" class="srow"><b>MIDI</b><small>DAW, Synthesia, GarageBand…</small></button>
+    <label class="tog"><input type="checkbox" id="exShare"><span>Ouvrir le menu de partage</span></label>
+    <button class="btn ghost full" data-close>Fermer</button>
+  </div>
+</div>
+<div id="toast" class="toast"></div>
+<script type="module" src="./src/main.js"></script>
+</body>
+</html>

@@ -1,0 +1,6 @@
+{
+  "appId": "com.andrew.nota",
+  "appName": "Nota",
+  "webDir": "dist",
+  "android": { "backgroundColor": "#0b0c0e", "allowMixedContent": false }
+}

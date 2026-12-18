@@ -1,0 +1,123 @@
+// Décodage audio + réseau neuronal Basic Pitch (Spotify) + extraction de notes optimisée
+import * as tf from '@tensorflow/tfjs';
+import { BasicPitch } from '@spotify/basic-pitch';
+
+export const SR = 22050;
+const HOP = 256, NB = 88, FPS = SR / HOP;
+const ANNOT_N_FRAMES = Math.floor(SR / HOP) * 2;
+const AUDIO_N_SAMPLES = SR * 2 - HOP;
+const WINDOW_OFFSET = (HOP / SR) * (ANNOT_N_FRAMES - AUDIO_N_SAMPLES / HOP) + 0.0018;
+const frameToTime = (f) => (f * HOP) / SR - WINDOW_OFFSET * Math.floor(f / ANNOT_N_FRAMES);
+
+let model = null;
+export async function getModel() {
+  if (model) return model;
+  try { await tf.setBackend('webgl'); } catch { await tf.setBackend('cpu'); }
+  await tf.ready();
+  const base = new URL('model/', document.baseURI).href;
+  const handler = { load: async () => {
+    const [mj, wj] = await Promise.all([fetch(base + 'model.json').then((r) => r.json()), fetch(base + 'weights.json').then((r) => r.json())]);
+    const bin = Uint8Array.from(atob(wj.b64), (c) => c.charCodeAt(0));
+    return { modelTopology: mj.modelTopology, weightSpecs: mj.weightsManifest[0].weights, weightData: bin.buffer, format: mj.format, generatedBy: mj.generatedBy, convertedBy: mj.convertedBy };
+  } };
+  model = new BasicPitch(tf.loadGraphModel(handler));
+  await model.model;
+  return model;
+}
+
+export async function decodeAudio(arrayBuffer) {
+  const AC = window.AudioContext || window.webkitAudioContext;
+  const ctx = new AC();
+  const buf = await new Promise((res, rej) => ctx.decodeAudioData(arrayBuffer.slice(0), res, rej));
+  ctx.close?.();
+  const len = Math.max(1, Math.ceil(buf.duration * SR));
+  const off = new OfflineAudioContext(1, len, SR);
+  const src = off.createBufferSource();
+  src.buffer = buf; src.connect(off.destination); src.start();
+  const r = await off.startRendering();
+  const pcm = r.getChannelData(0);
+  let pk = 0;
+  for (let i = 0; i < pcm.length; i++) { const a = Math.abs(pcm[i]); if (a > pk) pk = a; }
+  if (pk > 1e-4) { const g = 0.95 / pk; for (let i = 0; i < pcm.length; i++) pcm[i] *= g; }
+  return { pcm, duration: buf.duration };
+}
+
+export async function runModel(pcm, onProgress) {
+  const m = await getModel();
+  const fr = [], on = [];
+  await m.evaluateModel(pcm, (f, o) => { for (const r of f) fr.push(r); for (const r of o) on.push(r); }, (p) => onProgress?.(p));
+  const n = fr.length;
+  const frames = new Float32Array(n * NB), onsets = new Float32Array(n * NB);
+  for (let i = 0; i < n; i++) { frames.set(fr[i], i * NB); onsets.set(on[i], i * NB); }
+  return { nFrames: n, frames, onsets };
+}
+
+// Portage fidèle mais optimisé de outputToNotesPoly (O(n log n) au lieu de O(n²))
+export function extractNotes(raw, s) {
+  const { nFrames: n, frames: F, onsets: O } = raw;
+  const fth = s.frameThresh, oth = s.onsetThresh, tol = 11;
+  const minLen = Math.max(1, Math.round((s.minMs / 1000) * FPS));
+  // onsets inférés
+  const diff = new Float32Array(n * NB);
+  let oMax = 0, dMax = 0;
+  for (let r = 0; r < n; r++) for (let c = 0; c < NB; c++) {
+    const i = r * NB + c;
+    if (O[i] > oMax) oMax = O[i];
+    if (r < 2) continue;
+    const v = Math.max(Math.min(F[i] - F[i - NB], F[i] - F[i - 2 * NB]), 0);
+    diff[i] = v; if (v > dMax) dMax = v;
+  }
+  const on = new Float32Array(n * NB);
+  for (let i = 0; i < on.length; i++) on[i] = Math.max(O[i], dMax ? (oMax * diff[i]) / dMax : 0);
+  // pics locaux > seuil
+  const starts = [];
+  for (let r = 0; r < n; r++) for (let c = 0; c < NB; c++) {
+    const v = on[r * NB + c];
+    if (v <= oth) continue;
+    if (r > 0 && !(v > on[(r - 1) * NB + c])) continue;
+    if (r < n - 1 && !(v > on[(r + 1) * NB + c])) continue;
+    starts.push(r * NB + c);
+  }
+  starts.reverse();
+  const rem = F.slice();
+  const zero = (r, c) => { const b = r * NB; rem[b + c] = 0; if (c < NB - 1) rem[b + c + 1] = 0; if (c > 0) rem[b + c - 1] = 0; };
+  const ampOf = (a, b, c) => { let s2 = 0; for (let r = a; r < b; r++) s2 += F[r * NB + c]; return s2 / Math.max(1, b - a); };
+  const ev = [];
+  for (const idx of starts) {
+    const r0 = Math.floor(idx / NB), c = idx % NB;
+    if (r0 >= n - 1) continue;
+    let i = r0 + 1, k = 0;
+    while (i < n - 1 && k < tol) { if (rem[i * NB + c] < fth) k++; else k = 0; i++; }
+    i -= k;
+    if (i - r0 <= minLen) continue;
+    for (let j = r0; j < i; j++) zero(j, c);
+    ev.push({ s: r0, e: i, c, a: ampOf(r0, i, c) });
+  }
+  if (s.melodia) {
+    const cand = [];
+    for (let i = 0; i < rem.length; i++) if (rem[i] > fth) cand.push(i);
+    cand.sort((a, b) => rem[b] - rem[a]);
+    for (const idx of cand) {
+      if (!(rem[idx] > fth)) continue;
+      const iMid = Math.floor(idx / NB), c = idx % NB;
+      rem[idx] = 0;
+      let i = iMid + 1, k = 0;
+      while (i < n - 1 && k < tol) { if (rem[i * NB + c] < fth) k++; else k = 0; zero(i, c); i++; }
+      const iEnd = i - 1 - k;
+      i = iMid - 1; k = 0;
+      while (i > 0 && k < tol) { if (rem[i * NB + c] < fth) k++; else k = 0; zero(i, c); i--; }
+      const iStart = i + 1 + k;
+      if (iEnd - iStart <= minLen) continue;
+      ev.push({ s: iStart, e: iEnd, c, a: ampOf(iStart, iEnd, c) });
+    }
+  }
+  const out = [];
+  for (const e of ev) {
+    const pitch = e.c + 21;
+    if (pitch < s.minPitch || pitch > s.maxPitch) continue;
+    const t0 = frameToTime(e.s), t1 = frameToTime(e.e);
+    out.push({ pitch, start: Math.max(0, t0), dur: Math.max(0.03, t1 - t0), amp: e.a });
+  }
+  out.sort((a, b) => a.start - b.start || a.pitch - b.pitch);
+  return out;
+}
