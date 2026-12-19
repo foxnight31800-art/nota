@@ -131,6 +131,7 @@
             <div class="field"><label>Accordage de l'instrument</label><small id="tuneInfo"></small><button id="bReana" class="btn ghost full">Relancer l'analyse</button></div>
             <div class="field"><label>Type de jeu</label><div class="seg" id="sMode"><button data-v="auto">Auto</button><button data-v="poly">Accords</button><button data-v="mono">Mélodie</button></div></div>
             <div class="field"><label>Sensibilité <em id="vSens"></em></label><div class="rangerow"><small>Moins de notes</small><input type="range" id="sSens" min="0" max="1" step="0.05"><small>Plus de notes</small></div></div>
+            <div class="field"><label>Sensibilité des aigus <em id="vTreb"></em></label><div class="rangerow"><small>Normale</small><input type="range" id="sTreb" min="0.6" max="1.1" step="0.05"><small>Renforcée</small></div><small>Monte-la si des notes aiguës manquent (enregistrements au micro).</small></div>
             <div class="field"><label>Notes répétées rapides</label><div class="seg" id="sRep"><button data-v="merge">Fusionner</button><button data-v="keep">Garder</button></div></div>
             <details class="adv"><summary>Réglages avancés</summary>
               <div class="field"><label>Seuil d'attaque <em id="vOn"></em></label><input type="range" id="sOn" min="0.1" max="0.9" step="0.01"></div>
@@ -194,6 +195,7 @@
     <button data-ex="pdf" class="srow"><b>PDF</b><small>Partition imprimable A4</small></button>
     <button data-ex="xml" class="srow"><b>MusicXML</b><small>MuseScore, Sibelius, Finale, Dorico…</small></button>
     <button data-ex="mid" class="srow"><b>MIDI</b><small>DAW, Synthesia, GarageBand…</small></button>
+    <button data-ex="audio" class="srow"><b>Audio original</b><small>L'enregistrement ou le fichier importé</small></button>
     <label class="tog"><input type="checkbox" id="exShare"><span>Ouvrir le menu de partage</span></label>
     <button class="btn ghost full" data-close>Fermer</button>
   </div>

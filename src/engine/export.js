@@ -20,7 +20,7 @@ export async function saveFile(name, blob, share = false) {
     const dl = await window.claude.use('downloads');
     if (dl) {
       let fname = name, data = blob;
-      if (!/\.(pdf|zip|txt|json)$/i.test(name)) { // .musicxml / .mid → zip autorisé
+      if (!/\.(pdf|zip|txt|json|mp3|wav|webm|mp4|m4a)$/i.test(name)) { // .musicxml / .mid → zip autorisé
         data = new Blob([zipSync({ [name]: new Uint8Array(await blob.arrayBuffer()) })]);
         fname = name.replace(/\.[^.]+$/, '') + '.zip';
       }

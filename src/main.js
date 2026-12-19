@@ -34,13 +34,13 @@ import { Player, SOUNDS } from './engine/synth.js';
 import { Falling } from './ui/falling.js';
 import { enhanceSelects, refreshPicks } from './ui/picker.js';
 import * as store from './engine/store.js';
-import { exportXML, exportMIDI, exportPDF } from './engine/export.js';
+import { exportXML, exportMIDI, exportPDF, saveFile } from './engine/export.js';
 
 const $ = (s) => document.querySelector(s);
 const $$ = (s) => [...document.querySelectorAll(s)];
 const player = new Player();
 const falling = new Falling($('#fall'), player);
-const DEFAULTS = { sens: 0.5, repeats: 'merge', mode: 'auto', onsetThresh: 0.6, frameThresh: 0.3, minMs: 40, minPitch: 21, maxPitch: 108, melodia: false, bpm: null, ts: '4/4', grid: 4, shift: 0, key: 'auto', transpose: 0, fold: true, split: 60, qplay: true };
+const DEFAULTS = { trebleBoost: 1, sens: 0.5, repeats: 'merge', mode: 'auto', onsetThresh: 0.6, frameThresh: 0.3, minMs: 40, minPitch: 21, maxPitch: 108, melodia: false, bpm: null, ts: '4/4', grid: 4, shift: 0, key: 'auto', transpose: 0, fold: true, split: 60, qplay: true };
 let P = null, tab = 'score', osmd = null, zoom = +(localStorage.zoom || 0.8);
 const vel = (a) => Math.max(0.3, Math.min(1, 0.35 + a * 0.9));
 
@@ -143,7 +143,7 @@ async function processAudio(blob, name, source, meta = {}) {
     const raw = await compute('bp', pcm, (p, st) => st === 'model' ? overlay(true, 'Chargement du modèle IA…', 0.04) : overlay(true, 'Reconnaissance des notes…', 0.05 + 0.9 * p, `${fmtTime(duration)} d'audio analysées sur l'appareil`));
     overlay(true, 'Écriture de la partition…', 0.97);
     const id = 'p' + Date.now().toString(36);
-    const settings = { ...DEFAULTS, bpm: meta.bpm || null };
+    const settings = { ...DEFAULTS, bpm: meta.bpm || null, trebleBoost: source === 'mic' ? 0.75 : 1 };
     const guess = detectInstrument(extractNotes(raw, settings));
     if (rate !== 1) setTimeout(() => toast(`Accordage corrigé : instrument ${cents < 0 ? 'trop bas' : 'trop haut'} de ${Math.abs(cents)} cents`, 3500), 2700);
     await store.saveData({ id, audio: blob, raw, settings, metro: meta.bpm || null, tune: { cents, rate } });
@@ -185,7 +185,7 @@ const saveLater = debounce(() => { if (!P) return; store.saveMeta(P.meta); store
 function recompute() {
   const s = P.data.settings, inst = getInst(P.meta.instrument);
   const hd = s.engine === 'tk' && P.data.tkNotes;
-  const exKey = hd ? 'tk' : [s.onsetThresh, s.frameThresh, s.minMs, s.minPitch, s.maxPitch, s.melodia].join();
+  const exKey = hd ? 'tk' : [s.onsetThresh, s.frameThresh, s.minMs, s.minPitch, s.maxPitch, s.melodia, s.trebleBoost].join();
   if (P.cache.exKey !== exKey) {
     const r = P.data.tune?.rate || 1; // retour à la chronologie de l'audio original
     P.cache.raw = hd ? P.data.tkNotes.filter((n) => n.pitch >= s.minPitch && n.pitch <= s.maxPitch) : extractNotes(P.data.raw, s).map((n) => (r === 1 ? n : { ...n, start: n.start * r, dur: n.dur * r }));
@@ -403,6 +403,7 @@ const SET = [
   ['sMin', 'minMs', Number, (v) => v + ' ms', 'vMin'],
   ['sLo', 'minPitch', Number, (v) => noteName(v), 'vLo'],
   ['sHi', 'maxPitch', Number, (v) => noteName(v), 'vHi'],
+  ['sTreb', 'trebleBoost', (v) => +(1.6 - +v).toFixed(2), (v) => Math.round((1.6 - v) * 100 - 60) + ' %', 'vTreb'],
   ['sShift', 'shift', Number, (v) => (v > 0 ? '+' : '') + v + ' temps', 'vShift'],
   ['sTr', 'transpose', Number, (v) => (v > 0 ? '+' : '') + v + ' demi-ton' + (Math.abs(v) > 1 ? 's' : ''), 'vTr'],
   ['sSplit', 'split', Number, (v) => noteName(v), 'vSplit'],
@@ -461,7 +462,7 @@ const CHECKS = [['sMel', 'melodia'], ['sFold', 'fold'], ['sQplay', 'qplay']];
 })();
 function syncControls() {
   const s = P.data.settings;
-  for (const [id, key, , fmt, out] of SET) { $('#' + id).value = s[key]; if (fmt) $('#' + out).textContent = fmt(s[key]); }
+  for (const [id, key, , fmt, out] of SET) { $('#' + id).value = id === 'sTreb' ? +(1.6 - (s[key] ?? 1)).toFixed(2) : s[key]; if (fmt) $('#' + out).textContent = fmt(s[key] ?? 1); }
   for (const [id, key] of CHECKS) $('#' + id).checked = !!s[key];
   $$('#sMode button').forEach((b) => b.classList.toggle('on', b.dataset.v === s.mode));
   $('#sSens').value = s.sens ?? 0.5; $('#vSens').textContent = Math.round((s.sens ?? 0.5) * 100) + ' %';
@@ -471,7 +472,7 @@ function syncControls() {
   const eng = s.engine === 'tk' && P.data.tkNotes ? 'tk' : 'bp';
   $$('#sEngine button').forEach((b) => b.classList.toggle('on', b.dataset.v === eng));
   $('#engHint').textContent = eng === 'tk' ? 'Piano HD : modèle spécialisé piano (Transkun), très précis sur un son propre (fichier, bon micro). Les seuils ne s\'appliquent pas.' : 'Universel : tous instruments, rapide, tolère les enregistrements de téléphone.';
-  for (const id of ['sOn', 'sFr', 'sMin', 'sMel', 'sSens']) $('#' + id).closest('.field, .tog').classList.toggle('dim', eng === 'tk');
+  for (const id of ['sOn', 'sFr', 'sMin', 'sMel', 'sSens', 'sTreb']) $('#' + id).closest('.field, .tog').classList.toggle('dim', eng === 'tk');
   if (s.bpm) $('#sBpm').value = s.bpm;
   refreshPicks(); fillRanges();
 }
@@ -537,6 +538,7 @@ $('#sheet').addEventListener('click', async (e) => {
   $('#sheet').classList.add('hidden');
   try {
     if (b.dataset.ex === 'xml') await exportXML(title, P.res.xml, share);
+    if (b.dataset.ex === 'audio') { const bl = P.data.audio, ext = (bl.type.split('/')[1] || 'wav').split(';')[0].replace('mpeg', 'mp3').replace('x-wav', 'wav'); await saveFile(title.replace(/[^\p{L}\p{N} _.-]+/gu, '').slice(0, 60) + '.' + ext, bl, share); }
     if (b.dataset.ex === 'mid') { const t0 = P.res.tickToSec(0); await exportMIDI(title, P.res.evQ.map((e) => ({ ...e, t: e.t - t0 })), P.res.bpm, inst.program, share); }
     if (b.dataset.ex === 'pdf') { overlay(true, 'Mise en page PDF…', 0.5); await exportPDF(title, P.res.xml, share); }
     toast('Export terminé ✓');

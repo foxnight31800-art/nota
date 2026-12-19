@@ -82,7 +82,10 @@ export function extractNotes(raw, s) {
   }
   const scale = s.autoSens === false ? 1 : Math.min(1.3, Math.max(1, 0.6 / raw._p));
   raw._scale = scale;
-  const fth = s.frameThresh / scale, oth = s.onsetThresh / scale, tol = 11;
+  const fth0 = s.frameThresh / scale, oth0 = s.onsetThresh / scale, tol = 11;
+  const tb = s.trebleBoost ?? 0.75; // multiplicateur des seuils dans l'aigu
+  const regF = new Float32Array(NB).map((_, c) => (c + 21 >= 84 ? tb * 0.9 : c + 21 >= 72 ? tb : c + 21 >= 66 ? (1 + tb) / 2 : 1));
+  const fth = fth0, oth = oth0;
   const minLen = Math.max(1, Math.round((s.minMs / 1000) * FPS));
   // onsets inférés
   const diff = new Float32Array(n * NB);
@@ -100,7 +103,7 @@ export function extractNotes(raw, s) {
   const starts = [];
   for (let r = 0; r < n; r++) for (let c = 0; c < NB; c++) {
     const v = on[r * NB + c];
-    if (v <= oth) continue;
+    if (v <= oth * regF[c]) continue;
     if (r > 0 && !(v > on[(r - 1) * NB + c])) continue;
     if (r < n - 1 && !(v > on[(r + 1) * NB + c])) continue;
     starts.push(r * NB + c);
@@ -116,7 +119,7 @@ export function extractNotes(raw, s) {
     const r0 = Math.floor(idx / NB), c = idx % NB;
     if (r0 >= n - 1) continue;
     let i = r0 + 1, k = 0;
-    while (i < n - 1 && k < tol) { if (rem[i * NB + c] < fth) k++; else k = 0; i++; }
+    while (i < n - 1 && k < tol) { if (rem[i * NB + c] < fth * regF[c]) k++; else k = 0; i++; }
     i -= k;
     if (i - r0 <= minLen) continue;
     for (let j = r0; j < i; j++) zero(j, c);
