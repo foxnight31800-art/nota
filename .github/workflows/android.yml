@@ -3,6 +3,8 @@ on:
   push:
     branches: [main]
   workflow_dispatch:
+permissions:
+  contents: write
 jobs:
   apk:
     runs-on: ubuntu-latest
@@ -25,6 +27,15 @@ jobs:
         continue-on-error: true
       - run: npx cap sync android
       - run: cd android && chmod +x gradlew && ./gradlew assembleDebug --no-daemon
+      - run: cp android/app/build/outputs/apk/debug/app-debug.apk Nota.apk
+      - name: Publier l'APK (lien de téléchargement direct)
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: latest
+          name: Nota — dernière version
+          body: "Télécharge Nota.apk sur ton téléphone puis ouvre-le pour l'installer."
+          files: Nota.apk
+          make_latest: true
       - uses: actions/upload-artifact@v4
         with:
           name: Nota-APK
