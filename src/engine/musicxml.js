@@ -51,12 +51,13 @@ function slicesFor(notes, total, measureTicks) {
 export function buildMusicXML(qnotes, o) {
   const { inst, title, bpm, num, den, fifths, split = 60 } = o;
   const wf = normFifths(fifths + inst.keyShift);
+  const shortTitle = title.length > 26 ? title.slice(0, 25).trim() + '…' : title;
   const measureTicks = Math.round(num * (4 / den) * TPQ);
   const beat = den === 8 && num % 3 === 0 ? TPQ * 1.5 : TPQ * (4 / den);
   const staves = inst.clefs.length;
   const written = qnotes.map((n) => ({ ...n, pitch: n.pitch + inst.transpose }));
   const byStaff = staves === 2
-    ? [written.filter((n) => n.pitch - inst.transpose >= split), written.filter((n) => n.pitch - inst.transpose < split)]
+    ? [written.filter((n) => (n.hand ? n.hand === 'R' : n.pitch - inst.transpose >= split)), written.filter((n) => (n.hand ? n.hand === 'L' : n.pitch - inst.transpose < split))]
     : [written];
   const end = qnotes.reduce((m, n) => Math.max(m, n.end), 0);
   const nM = Math.max(1, Math.ceil(end / measureTicks));
@@ -65,7 +66,7 @@ export function buildMusicXML(qnotes, o) {
 
   let x = `<?xml version="1.0" encoding="UTF-8" standalone="no"?>
 <!DOCTYPE score-partwise PUBLIC "-//Recordare//DTD MusicXML 4.0 Partwise//EN" "http://www.musicxml.org/dtds/partwise.dtd">
-<score-partwise version="4.0"><work><work-title>${esc(title)}</work-title></work>
+<score-partwise version="4.0"><work><work-title>${esc(shortTitle)}</work-title></work>
 <identification><creator type="composer">Transcription Nota</creator><encoding><software>Nota</software></encoding></identification>
 <part-list><score-part id="P1"><part-name>${esc(inst.name)}</part-name><score-instrument id="P1-I1"><instrument-name>${esc(inst.name)}</instrument-name></score-instrument><midi-instrument id="P1-I1"><midi-channel>1</midi-channel><midi-program>${inst.program + 1}</midi-program></midi-instrument></score-part></part-list>
 <part id="P1">`;

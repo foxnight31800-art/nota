@@ -15,11 +15,12 @@ jobs:
       - run: npm ci
       - run: npm run build
       - run: npx cap add android
-      - name: Permissions micro
+      - name: Permissions micro + orientation libre
         run: |
           M=android/app/src/main/AndroidManifest.xml
           sed -i 's#<uses-permission android:name="android.permission.INTERNET" />#<uses-permission android:name="android.permission.INTERNET" />\n    <uses-permission android:name="android.permission.RECORD_AUDIO" />\n    <uses-permission android:name="android.permission.MODIFY_AUDIO_SETTINGS" />#' $M
-      - name: Icone
+          grep RECORD_AUDIO $M
+      - name: Icône de l'app
         run: npx --yes @capacitor/assets generate --android --iconBackgroundColor '#0e1013' --splashBackgroundColor '#0b0c0e'
         continue-on-error: true
       - run: npx cap sync android

@@ -18,8 +18,11 @@
     "@capacitor/share": "^9.0.2",
     "@spotify/basic-pitch": "^1.0.1",
     "@tensorflow/tfjs": "^4.22.0",
+    "@tensorflow/tfjs-backend-wasm": "^4.22.0",
     "@tonejs/midi": "^2.0.28",
+    "fflate": "^0.8.4",
     "jspdf": "^4.2.1",
+    "onnxruntime-web": "^1.31.1",
     "opensheetmusicdisplay": "^3.0.0"
   },
   "devDependencies": {

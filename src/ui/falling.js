@@ -7,7 +7,7 @@ export class Falling {
   constructor(canvas, player) {
     this.cv = canvas; this.g = canvas.getContext('2d'); this.player = player;
     this.notes = []; this.split = 60; this.showL = true; this.showR = true; this.labels = true; this.fr = true;
-    this.full = false; this.win = 3.2; this.bars = []; this.sparks = []; this.lit = new Set(); this.on = false;
+    this.full = false; this.win = 3.2; this.bars = []; this.sparks = []; this.lit = new Map(); this.on = false;
     this.maxDur = 0;
     new ResizeObserver(() => this.layout()).observe(canvas);
     let drag = null;
@@ -50,7 +50,8 @@ export class Falling {
   }
   start() { if (this.on) return; this.on = true; const loop = () => { if (!this.on) return; this.draw(); requestAnimationFrame(loop); }; requestAnimationFrame(loop); }
   stop() { this.on = false; }
-  visible(n) { return n.p >= this.split ? this.showR : this.showL; }
+  isR(n) { return n.h ? n.h === 'R' : n.p >= this.split; }
+  visible(n) { return this.isR(n) ? this.showR : this.showL; }
   draw() {
     const g = this.g, { W, H, kbTop } = this; if (!W) return;
     g.setTransform(this.dpr, 0, 0, this.dpr, 0, 0);
@@ -79,9 +80,9 @@ export class Falling {
       const yb = kbTop - (n.t - t) * pps, yt = yb - n.d * pps;
       if (yb < 0 || yt > kbTop) continue;
       const active = n.t <= t && t < n.t + n.d;
-      const right = n.p >= this.split;
+      const right = this.isR(n);
       if (active) {
-        this.lit.add(n.p);
+        this.lit.set(n.p, right);
         if (!n._sp || n._sp < t - n.d - 0.2) { n._sp = t; this.spark(k.x + k.w / 2, kbTop, right); }
       }
       const pad = k.b ? 0.5 : 1.5, x = k.x + pad, w = k.w - pad * 2, y = Math.max(yt, -4), h = Math.min(yb, kbTop) - y;
@@ -120,7 +121,7 @@ export class Falling {
     g.fillStyle = '#050506'; g.fillRect(0, kbTop, this.W, kbH);
     for (let m = this.lo; m <= this.hi; m++) {
       const k = this.keyX[m]; if (k.b) continue;
-      const on = this.lit.has(m), right = m >= this.split;
+      const on = this.lit.has(m), right = on ? this.lit.get(m) : m >= this.split;
       const gr = g.createLinearGradient(0, kbTop, 0, kbTop + kbH);
       if (on) { gr.addColorStop(0, right ? '#ffffff' : '#bcd6ff'); gr.addColorStop(1, right ? '#b9c0ca' : '#6f97d6'); }
       else { gr.addColorStop(0, '#e9ecef'); gr.addColorStop(0.85, '#d3d7dc'); gr.addColorStop(1, '#aeb4bb'); }
@@ -129,7 +130,7 @@ export class Falling {
     }
     for (let m = this.lo; m <= this.hi; m++) {
       const k = this.keyX[m]; if (!k.b) continue;
-      const on = this.lit.has(m), right = m >= this.split;
+      const on = this.lit.has(m), right = on ? this.lit.get(m) : m >= this.split;
       const gr = g.createLinearGradient(0, kbTop, 0, kbTop + kbH * 0.62);
       if (on) { gr.addColorStop(0, right ? '#c9ced6' : '#6f97d6'); gr.addColorStop(1, right ? '#7b838e' : '#355a96'); }
       else { gr.addColorStop(0, '#2a2d33'); gr.addColorStop(1, '#0d0e10'); }

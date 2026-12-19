@@ -1,6 +1,7 @@
 // Exports : MusicXML, MIDI, PDF (+ partage natif sous Android)
 import { Midi } from '@tonejs/midi';
 import { Capacitor } from '@capacitor/core';
+import { zipSync } from 'fflate';
 import { OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 
 const safe = (s) => (s || 'partition').replace(/[^\p{L}\p{N} _.-]+/gu, '').trim().slice(0, 60) || 'partition';
@@ -14,6 +15,18 @@ export async function saveFile(name, blob, share = false) {
     try { await Filesystem.writeFile({ path: 'Nota/' + name, data: b64, directory: Directory.Documents, recursive: true }); } catch {}
     await Share.share({ title: name, files: [w.uri] });
     return 'shared';
+  }
+  if (window.claude?.use) {
+    const dl = await window.claude.use('downloads');
+    if (dl) {
+      let fname = name, data = blob;
+      if (!/\.(pdf|zip|txt|json)$/i.test(name)) { // .musicxml / .mid → zip autorisé
+        data = new Blob([zipSync({ [name]: new Uint8Array(await blob.arrayBuffer()) })]);
+        fname = name.replace(/\.[^.]+$/, '') + '.zip';
+      }
+      await dl.save({ filename: fname, data });
+      return 'downloaded';
+    }
   }
   const file = new File([blob], name, { type: blob.type });
   if (share && navigator.canShare?.({ files: [file] })) { await navigator.share({ files: [file], title: name }); return 'shared'; }

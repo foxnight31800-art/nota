@@ -10,6 +10,15 @@ const TIMBRES = {
   voice: { h: (n) => (n === 1 ? 1 : n === 2 ? 0.5 : n === 3 ? 0.35 : n < 7 ? 0.12 : 0.02), det: [-5, 5], a: 0.06, sus: 0.85, rel: 0.15, b0: 6, b1: 4, ft: 1, vol: 0.7 },
 };
 
+export const SOUNDS = [
+  ['grand', 'Piano à queue'], ['epiano', 'Piano électrique'], ['organ', 'Orgue'], ['nylon', 'Guitare classique'], ['steel', 'Guitare folk'],
+  ['bass', 'Basse'], ['violin', 'Violon'], ['cello', 'Violoncelle'], ['strings', 'Ensemble de cordes'], ['flute', 'Flûte'],
+  ['clarinet', 'Clarinette'], ['sax', 'Saxophone'], ['trumpet', 'Trompette'], ['horn', 'Cor'], ['choir', 'Chœur'],
+  ['musicbox', 'Boîte à musique'], ['vibes', 'Vibraphone'], ['marimba', 'Marimba'], ['synth', 'Synthé'],
+];
+const SUSTAIN = new Set(['organ', 'violin', 'cello', 'strings', 'flute', 'clarinet', 'sax', 'trumpet', 'horn', 'choir']);
+const packs = {};
+
 export class Player {
   constructor() {
     this.ctx = null; this.events = []; this.rate = 1; this.playing = false; this.pos = 0;
@@ -52,8 +61,15 @@ export class Player {
   async play() {
     const c = this.ensure();
     if (c.state !== 'running') await c.resume();
-    this.ctx0 = c.currentTime + 0.06; this.pos0 = this.pos; this.playing = true;
+    let lead = 0.06;
+    if (this.countIn && this.beats?.length > 1) { // décompte d'une mesure
+      const bd = (this.beats[1].t - this.beats[0].t) / this.rate, nb = this.beatsPerBar || 4;
+      for (let k = 0; k < nb; k++) this.click(c.currentTime + 0.1 + k * bd, k === 0);
+      lead = 0.1 + nb * bd;
+    }
+    this.ctx0 = c.currentTime + lead; this.pos0 = this.pos; this.playing = true;
     this.idx = this.lower(this.pos);
+    this.bidx = 0; while (this.beats && this.bidx < this.beats.length && this.beats[this.bidx].t < this.pos - 0.01) this.bidx++;
     this.synthBus.gain.value = this.mode === 'orig' ? 0 : this.synthVol;
     this.origBus.gain.value = this.mode === 'synth' ? 0 : this.origVol;
     if (this.audioBuf && this.mode !== 'synth') {
@@ -73,10 +89,43 @@ export class Player {
       const e = this.events[this.idx++];
       if (this.filter(e)) this.note(e.p, this.ctx0 + (e.t - this.pos0) / this.rate, e.d / this.rate, e.v ?? 0.8);
     }
+    if (this.metro && this.beats) while (this.bidx < this.beats.length && this.beats[this.bidx].t < until) {
+      const b = this.beats[this.bidx++]; this.click(this.ctx0 + (b.t - this.pos0) / this.rate, b.down);
+    }
+    if (this.loop && now >= this.loop[1]) { const a = this.loop[0]; this.pause(); this.pos = a; this.play(); return; }
     if (now > this.duration + 0.4) { this.pause(); this.pos = 0; this.onEnd?.(); }
+  }
+  async setSound(id) {
+    this.sound = id;
+    if (id === 'synth') return;
+    const c = this.ensure();
+    packs[id] ||= (async () => {
+      const j = await (await fetch(new URL(`sounds/${id}.json`, document.baseURI))).json();
+      const keys = Object.keys(j.map).map(Number).sort((a, b) => a - b), bufs = {};
+      await Promise.all(keys.map(async (k) => {
+        const bin = atob(j.map[k]), u = new Uint8Array(bin.length); for (let i = 0; i < bin.length; i++) u[i] = bin.charCodeAt(i);
+        bufs[k] = await c.decodeAudioData(u.buffer);
+      }));
+      return { keys, bufs };
+    })().catch((e) => { delete packs[id]; throw e; });
+    this.pack = await packs[id];
+  }
+  sample(p, when, dur, vel) {
+    const c = this.ctx, { keys, bufs } = this.pack;
+    let k = keys[0]; for (const x of keys) if (Math.abs(x - p) < Math.abs(k - p)) k = x;
+    const src = c.createBufferSource(), g = c.createGain();
+    src.buffer = bufs[k]; src.playbackRate.value = 2 ** ((p - k) / 12);
+    const sus = SUSTAIN.has(this.sound), rel = sus ? 0.18 : 0.35, end = when + Math.max(dur, 0.05);
+    const pk = (0.25 + 0.75 * vel) * 0.9;
+    g.gain.setValueAtTime(0, when); g.gain.linearRampToValueAtTime(pk, when + (sus ? 0.02 : 0.003));
+    g.gain.setTargetAtTime(0, end, rel / 3);
+    src.connect(g); g.connect(this.synthBus); src.start(when); src.stop(end + rel * 2);
+    const v = { oscs: [src], g }; this.voices.add(v);
+    src.onended = () => { this.voices.delete(v); g.disconnect(); };
   }
   note(p, when, dur, vel, timbre = this.timbre, bus = this.synthBus) {
     const c = this.ctx, T = TIMBRES[timbre] || TIMBRES.piano;
+    if (this.sound && this.sound !== 'synth' && this.pack && bus === this.synthBus) { if (this.voices.size < 96) this.sample(p, Math.max(when, c.currentTime), dur, vel); return; }
     if (this.voices.size > 64) return;
     when = Math.max(when, c.currentTime);
     const f = 440 * 2 ** ((p - 69) / 12);
@@ -121,7 +170,7 @@ export class Player {
   preview(p) { this.ensure(); this.ctx.resume(); this.note(p, this.ctx.currentTime, 0.5, 0.8); }
   click(when, accent) {
     const c = this.ensure(), o = c.createOscillator(), g = c.createGain();
-    o.frequency.value = accent ? 1760 : 1180; g.gain.setValueAtTime(0.5, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
+    when = Math.max(when, c.currentTime); o.frequency.value = accent ? 1760 : 1180; g.gain.setValueAtTime(0.35, when); g.gain.exponentialRampToValueAtTime(0.001, when + 0.05);
     o.connect(g); g.connect(this.master); o.start(when); o.stop(when + 0.06);
   }
 }
