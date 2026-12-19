@@ -2,13 +2,12 @@ import './style.css';
 import { OpenSheetMusicDisplay } from 'opensheetmusicdisplay';
 import { Capacitor } from '@capacitor/core';
 import { assignHands, removeGhosts, detectInstrument, familyOf, PROFILES, INSTRUMENTS, getInst, detectKey, keyInfo, estimateTempo, toMono, quantize, noteName, fmtTime, TPQ, KEY_NAMES_FR, KEY_NAMES_MIN_FR } from './engine/theory.js';
-import { decodeAudio, extractNotes } from './engine/transcribe.js';
+import { decodeAudio } from './engine/audio.js';
 import { estimateTuning } from './engine/tuning.js';
 
 // ---------- calculs en arrière-plan ----------
 let worker = null;
 async function computeInline(type, pcm, onProgress) { // repli si les Web Workers sont indisponibles
-  if (type === 'bp') { const { runModel } = await import('./engine/transcribe.js'); return runModel(pcm, (p) => onProgress(p, 'notes')); }
   const { loadPiano, transcribePiano } = await import('./engine/transkun.js');
   const m = await loadPiano((p) => onProgress(p * 0.1, 'model'));
   return transcribePiano(pcm, m, (p) => onProgress(0.1 + 0.9 * p, 'notes'));
@@ -51,7 +50,8 @@ let oFxOn = false, oP = 0;
 function oFx() { // animation : spectre circulaire vivant + notes qui s'envolent
   if (!oFxOn) return;
   // avancée continue : rattrape la cible et progresse doucement entre deux mises à jour, sans jamais la dépasser de beaucoup
-  oP += (oTarget - oP) * 0.08 + (oP < oTarget + 0.12 && oP < 0.985 ? 0.0003 : 0);
+  const cap = Math.min(0.97, oTarget + 0.3);
+  oP += oP < oTarget ? (oTarget - oP) * 0.08 : (cap - oP) * 0.0015; // avance toujours, de plus en plus doucement
   $('#oPct').textContent = Math.round(oP * 100) + '%';
   $('#oArc').style.strokeDashoffset = 276.5 * (1 - oP);
   const cv = $('#oFx'), d = Math.min(devicePixelRatio || 1, 2), w = cv.clientWidth, h = cv.clientHeight;
@@ -129,28 +129,44 @@ async function renderList() {
   }
 }
 
-// ---------- transcription ----------
-async function processAudio(blob, name, source, meta = {}) {
+// ---------- transcription (100 % piano, moteur Piano HD) ----------
+// Accordage corrigé → modèle piano spécialisé → nuances mesurées sur l'audio
+async function analysePiano(blob, label = 'Analyse du piano…') {
   overlay(true, 'Décodage de l\'audio…', 0.01);
+  const ab = await blob.arrayBuffer();
+  let { pcm, duration } = await decodeAudio(ab, 44100);
+  if (duration < 0.4) throw new Error('audio trop court');
+  overlay(true, 'Vérification de l\'accordage…', 0.02);
+  const cents = estimateTuning(pcm, 44100), rate = Math.abs(cents) >= 8 ? 2 ** (-cents / 1200) : 1;
+  if (rate !== 1) ({ pcm } = await decodeAudio(ab, 44100, rate));
+  // enveloppe de volume (10 ms) pour la nuance de chaque note
+  const hop = 441, env = new Float32Array(Math.ceil(pcm.length / hop));
+  for (let i = 0; i < env.length; i++) { let m = 0; for (let j = i * hop, e = Math.min(pcm.length, j + hop); j < e; j++) m = Math.max(m, Math.abs(pcm[j])); env[i] = m; }
+  const ref = [...env].sort((x, y) => x - y)[Math.floor(env.length * 0.98)] || 1;
+  const t0 = performance.now();
+  const notes = await compute('tk', pcm, (p, st) => {
+    if (st === 'model') return overlay(true, 'Chargement du modèle piano…', p, 'Une seule fois par session');
+    const el = (performance.now() - t0) / 1000, left = p > 0.05 ? el / p - el : 0;
+    overlay(true, label, 0.1 + 0.88 * p, left ? 'Reste environ ' + fmtTime(left) : fmtTime(duration) + ' d\'audio');
+  });
+  const out = notes.map((n) => {
+    const i = Math.round(n.start * 100); let m = 0;
+    for (let k = Math.max(0, i - 2); k < Math.min(env.length, i + 6); k++) m = Math.max(m, env[k]);
+    const amp = Math.max(0.2, Math.min(1, Math.sqrt(m / ref)));
+    return { ...n, amp, start: n.start * rate, dur: n.dur * rate };
+  });
+  return { notes: out, duration, tune: { cents, rate } };
+}
+
+async function processAudio(blob, name, source, meta = {}) {
   try {
-    const ab = await blob.arrayBuffer();
-    let { pcm, duration } = await decodeAudio(ab);
-    if (duration < 0.4) throw new Error('audio trop court');
-    overlay(true, 'Vérification de l\'accordage…', 0.02);
-    const cents = estimateTuning(pcm, 22050), rate = Math.abs(cents) >= 8 ? 2 ** (-cents / 1200) : 1;
-    if (rate !== 1) ({ pcm } = await decodeAudio(ab, 22050, rate));
-    overlay(true, 'Chargement du modèle IA…', 0.03);
-    const raw = await compute('bp', pcm, (p, st) => st === 'model' ? overlay(true, 'Chargement du modèle IA…', 0.04) : overlay(true, 'Reconnaissance des notes…', 0.05 + 0.9 * p, `${fmtTime(duration)} d'audio analysées sur l'appareil`));
-    overlay(true, 'Écriture de la partition…', 0.97);
+    const { notes, duration, tune } = await analysePiano(blob);
+    overlay(true, 'Écriture de la partition…', 0.99);
     const id = 'p' + Date.now().toString(36);
-    const settings = { ...DEFAULTS, bpm: meta.bpm || null, trebleBoost: source === 'mic' ? 0.75 : 1 };
-    const guess = detectInstrument(extractNotes(raw, settings));
-    if (rate !== 1) setTimeout(() => toast(`Accordage corrigé : instrument ${cents < 0 ? 'trop bas' : 'trop haut'} de ${Math.abs(cents)} cents`, 3500), 2700);
-    await store.saveData({ id, audio: blob, raw, settings, metro: meta.bpm || null, tune: { cents, rate } });
-    await store.saveMeta({ id, name, created: Date.now(), duration, source, instrument: guess.id, noteCount: 0 });
+    await store.saveData({ id, audio: blob, tkNotes: notes, settings: { ...DEFAULTS, bpm: meta.bpm || null }, metro: meta.bpm || null, tune });
+    await store.saveMeta({ id, name, created: Date.now(), duration, source, instrument: 'piano', noteCount: notes.length });
     await openProject(id);
-    toast('Détecté : ' + getInst(guess.id).name, 2500);
-    if (guess.id === 'piano') setTimeout(() => showHint('Piano détecté : le moteur Piano HD est bien plus précis.', 'Essayer', async () => { if (await runPianoHD()) { P.data.settings.engine = 'tk'; P.cache.exKey = null; syncControls(); recompute(); saveLater(); } }), 2800);
+    if (tune.rate !== 1) setTimeout(() => toast(`Accordage corrigé : piano ${tune.cents < 0 ? 'trop bas' : 'trop haut'} de ${Math.abs(tune.cents)} cents`, 3500), 600);
   } catch (e) {
     console.error(e); toast('Impossible de traiter cet audio (' + (e.message || 'format non supporté') + ')', 4000);
   } finally { overlay(false); }
@@ -165,7 +181,8 @@ $('#file').addEventListener('change', (e) => {
 async function openProject(id) {
   const [meta, data] = await Promise.all([store.getMeta(id), store.getData(id)]);
   if (!meta || !data) return toast('Projet introuvable');
-  data.settings = { ...DEFAULTS, ...data.settings };
+  data.settings = { ...DEFAULTS, ...data.settings, engine: 'tk', mode: 'poly' };
+  meta.instrument = 'piano';
   player.pause(); player.pos = 0;
   P = { meta, data, cache: {}, peaks: null };
   try { const c = player.ensure(); P.audioBuf = await c.decodeAudioData(await data.audio.arrayBuffer()); } catch { P.audioBuf = null; }
@@ -174,27 +191,20 @@ async function openProject(id) {
   $('#instSel').value = meta.instrument;
   syncControls();
   recompute();
-  applySound(data.settings.sound || DEF_SOUND[meta.instrument] || 'grand');
+  applySound(data.settings.sound || 'grand');
   player.setMode('synth'); $$('#sSrc button').forEach((x) => x.classList.toggle('on', x.dataset.v === 'synth'));
   tab = 'score';
   go('project');
+  if (!data.tkNotes) setTimeout(() => reanalyse(), 300); // ancien projet : passage au moteur piano
 }
 
 const saveLater = debounce(() => { if (!P) return; store.saveMeta(P.meta); store.saveData(P.data); }, 600);
 
 function recompute() {
   const s = P.data.settings, inst = getInst(P.meta.instrument);
-  const hd = s.engine === 'tk' && P.data.tkNotes;
-  const exKey = hd ? 'tk' : [s.onsetThresh, s.frameThresh, s.minMs, s.minPitch, s.maxPitch, s.melodia, s.trebleBoost].join();
-  if (P.cache.exKey !== exKey) {
-    const r = P.data.tune?.rate || 1; // retour à la chronologie de l'audio original
-    P.cache.raw = hd ? P.data.tkNotes.filter((n) => n.pitch >= s.minPitch && n.pitch <= s.maxPitch) : extractNotes(P.data.raw, s).map((n) => (r === 1 ? n : { ...n, start: n.start * r, dur: n.dur * r }));
-    P.cache.exKey = exKey;
-  }
+  P.cache.raw = P.data.tkNotes || [];
   let notes = P.cache.raw.map((n) => ({ ...n }));
-  if (!hd) notes = removeGhosts(notes, PROFILES[familyOf(inst)].ghost, s.repeats === 'keep', { oct: false, sub: false, bass: false, weak: false });
-  const mode = s.mode === 'auto' ? (inst.mono ? 'mono' : 'poly') : s.mode;
-  if (mode === 'mono') notes = toMono(notes);
+  const mode = 'poly';
   const autoKey = detectKey(P.cache.raw.length ? P.cache.raw : notes);
   const tempo = estimateTempo(notes, s.bpm);
   const [lo, hi] = inst.range;
@@ -445,7 +455,7 @@ const CHECKS = [['sMel', 'melodia'], ['sFold', 'fold'], ['sQplay', 'qplay']];
   $$('#sRep button').forEach((b) => b.onclick = () => { P.data.settings.repeats = b.dataset.v; syncControls(); recomputeLater(); });
   $$('#sEngine button').forEach((b) => b.onclick = async () => {
     const v = b.dataset.v;
-    if (v === 'tk' && !P.data.tkNotes) { if (!(await runPianoHD())) return; }
+    if (v === 'tk' && !P.data.tkNotes) { await reanalyse(); }
     P.data.settings.engine = v; P.cache.exKey = null; syncControls(); recompute(); saveLater();
   });
   $$('[data-tb]').forEach((b) => b.onclick = () => {
@@ -480,40 +490,12 @@ function fillRanges() { for (const r of $$('input[type=range]')) r.style.setProp
 document.addEventListener('input', (e) => { if (e.target.type === 'range') fillRanges(); });
 
 async function reanalyse() {
-  overlay(true, 'Vérification de l\'accordage…', 0.02);
   try {
-    const ab = await P.data.audio.arrayBuffer();
-    let { pcm } = await decodeAudio(ab);
-    const cents = estimateTuning(pcm, 22050), rate = Math.abs(cents) >= 8 ? 2 ** (-cents / 1200) : 1;
-    if (rate !== 1) ({ pcm } = await decodeAudio(ab, 22050, rate));
-    P.data.raw = await compute('bp', pcm, (p) => overlay(true, 'Nouvelle analyse…', 0.05 + 0.95 * p));
-    P.data.tune = { cents, rate }; P.data.tkNotes = null;
-    P.data.settings = { ...DEFAULTS, bpm: P.data.metro || null, sound: P.data.settings.sound };
+    const { notes, tune } = await analysePiano(P.data.audio, 'Nouvelle analyse du piano…');
+    P.data.tkNotes = notes; P.data.tune = tune; P.data.raw = null;
     P.cache.exKey = null; syncControls(); recompute(); saveLater();
-    toast(rate !== 1 ? `Accordage corrigé (${cents > 0 ? '+' : ''}${cents} cents)` : 'Analyse mise à jour');
-  } catch (e) { console.error(e); toast('Échec de la nouvelle analyse'); }
-  finally { overlay(false); }
-}
-async function runPianoHD() {
-  overlay(true, 'Chargement du modèle piano HD…', 0.01, '≈ 60 Mo, une seule fois par session');
-  try {
-    const rate = P.data.tune?.rate || 1;
-    const { pcm, duration } = await decodeAudio(await P.data.audio.arrayBuffer(), 44100, rate);
-    const t0 = performance.now();
-    P.data.tkNotes = (await compute('tk', pcm, (p, st) => {
-      if (st === 'model') return overlay(true, 'Chargement du modèle piano HD…', p, '≈ 60 Mo, une seule fois par session');
-      const el = (performance.now() - t0) / 1000, left = p > 0.02 ? el / p - el : 0;
-      overlay(true, 'Analyse piano haute précision…', 0.1 + 0.9 * p, left ? 'Reste environ ' + fmtTime(left) : fmtTime(duration) + ' d\'audio');
-    })).map((n) => {
-      // nuance de chaque note estimée depuis l'analyse universelle (pour une lecture vivante)
-      const raw = P.data.raw, fps = 22050 / 256, f0 = Math.round((n.start / 1) * fps), c = n.pitch - 21;
-      let a = 0; if (raw && c >= 0 && c < 88) for (let f = Math.max(0, f0 - 2); f < Math.min(raw.nFrames, f0 + 4); f++) a = Math.max(a, raw.frames[f * 88 + c]);
-      const amp = a ? Math.min(1, 0.25 + a) : 0.7;
-      return rate === 1 ? { ...n, amp } : { ...n, amp, start: n.start * rate, dur: n.dur * rate };
-    });
-    toast(P.data.tkNotes.length + ' notes détectées (Piano HD)');
-    return true;
-  } catch (e) { console.error(e); toast('Piano HD indisponible : ' + (e.message || e), 4000); return false; }
+    toast(notes.length + ' notes' + (tune.rate !== 1 ? ` · accordage corrigé (${tune.cents > 0 ? '+' : ''}${tune.cents} cents)` : ''));
+  } catch (e) { console.error(e); toast('Échec de l\'analyse : ' + (e.message || e), 4000); }
   finally { overlay(false); }
 }
 
